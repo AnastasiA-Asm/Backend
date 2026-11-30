@@ -1,3 +1,6 @@
 fastapi[standard]
 pytest
 pydantic>=2,<3
+asyncpg
+psycopg2-binary
+yandex-pgmigrate
