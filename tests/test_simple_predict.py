@@ -1,5 +1,5 @@
 import asyncio
-
+import asyncpg
 import pytest
 from fastapi.testclient import TestClient
 
@@ -110,3 +110,32 @@ def test_simple_predict_invalid_id(client, item_id):
     response = client.get("/simple_predict", params=params)
 
     assert response.status_code == 400
+    
+def test_create_item_with_missing_user():
+    async def create_ad():
+        async with connect_db() as connection:
+            async with connection.transaction():
+                user_id = await create_user(
+                    connection,
+                    first_name="Test",
+                    last_name="Seller",
+                    is_verified=False,
+                    violations_qty=0,
+                )
+
+                # удаляем продавца перед созданием объявления
+                await connection.execute(
+                    "DELETE FROM users WHERE id = $1", user_id
+                )
+
+                await create_item(
+                    connection,
+                    user_id=user_id,
+                    name="Test item",
+                    description="Test description",
+                    category=1,
+                    images_qty=0,
+                )
+
+    with pytest.raises(asyncpg.ForeignKeyViolationError):
+        asyncio.run(create_ad())
