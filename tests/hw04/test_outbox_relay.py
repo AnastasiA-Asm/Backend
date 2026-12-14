@@ -8,6 +8,9 @@ from database import connect_db
 from jobs.outbox_relay import publish_event
 
 
+pytestmark = pytest.mark.integration
+
+
 def publish(producer):
     async def run():
         async with connect_db() as conn:

@@ -2,13 +2,24 @@ import logging
 
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Path, Query, BackgroundTasks
+from fastapi import (
+    APIRouter,
+    HTTPException,
+    Path,
+    Query,
+    BackgroundTasks,
+    Request,
+)
 
 from audit_log import write_prediction
+from redis.exceptions import RedisError
 
 import moderation_service
 from database import connect_db
-from item_repository import get_prediction_data
+from item_repository import (
+    get_prediction_data,
+    close_item,
+)
 
 from schemas import (
     PredictRequest,
@@ -26,12 +37,12 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 @router.post("/predict", response_model=bool)
-def predict(
+async def predict(
     ad: PredictRequest,
     background_tasks: BackgroundTasks,
 ) -> bool:
     try:
-        result = moderation_service.has_violation(ad)
+        result = await moderation_service.predict_with_delay(ad)
     except Exception as error:
         logger.exception("Moderation prediction failed")
         raise HTTPException(
@@ -60,7 +71,7 @@ async def simple_predict(
             detail="Объявление не найдено",
         )
 
-    result = moderation_service.has_violation(ad)
+    result = await moderation_service.predict_with_delay(ad)
 
     # записываем результат в фоне
     background_tasks.add_task(
@@ -96,9 +107,13 @@ async def async_predict(
 )
 async def moderation_result(
     task_id: Annotated[int, Path(ge=1, le=2_147_483_647)],
+    request: Request,
 ) -> ModerationResultResponse:
-    async with connect_db() as connection:
-        result = await get_moderation_result(connection, task_id)
+
+    result = await get_moderation_result(
+        request.app.state.redis,
+        task_id,
+    )
 
     if result is None:
         raise HTTPException(
@@ -106,4 +121,32 @@ async def moderation_result(
             detail="Задача не найдена",
         )
 
-    return ModerationResultResponse(**dict(result))
+    return ModerationResultResponse(**result)
+
+@router.post("/close", response_model=bool)
+async def close(
+    item_id: Annotated[int, Query(ge=1, le=2_147_483_647)],
+    request: Request,
+) -> bool:
+    try:
+        async with connect_db() as connection:
+            closed = await close_item(
+                connection,
+                request.app.state.redis,
+                item_id,
+            )
+
+    except RedisError as error:
+        logger.exception("Не удалось очистить кэш объявления")
+        raise HTTPException(
+            status_code=503,
+            detail="Не удалось закрыть объявление",
+        ) from error
+
+    if not closed:
+        raise HTTPException(
+            status_code=404,
+            detail="Объявление не найдено",
+        )
+
+    return True

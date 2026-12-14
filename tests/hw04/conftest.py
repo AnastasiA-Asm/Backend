@@ -42,7 +42,7 @@ def schema():
             async with conn.transaction():
                 await conn.execute(f"CREATE SCHEMA {name}")
                 await conn.execute(f"SET LOCAL search_path TO {name}")
-                for version in ("V0001", "V0002"):
+                for version in ("V0001", "V0002", "V0003"):
                     file, = migrations.glob(version + "__*.sql")
                     await conn.execute(file.read_text(encoding="utf-8-sig"))
 

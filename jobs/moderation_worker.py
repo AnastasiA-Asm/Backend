@@ -11,6 +11,13 @@ import asyncpg
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 from aiokafka.structs import ConsumerRecord, TopicPartition
 
+from redis.exceptions import RedisError
+
+from redis_storage import (
+    create_redis_client,
+    delete_cached_result,
+)
+
 import moderation_service
 from database import connect_db
 from item_repository import get_prediction_data
@@ -32,6 +39,18 @@ class TemporaryModerationError(Exception):
 
 class PermanentModerationError(Exception):
     pass
+
+async def invalidate_cache(task_id: int) -> None:
+    try:
+        async with create_redis_client() as client:
+            await delete_cached_result(client, task_id)
+
+    except RedisError:
+        logger.warning(
+            "Не удалось удалить кэш задачи %s",
+            task_id,
+            exc_info=True,
+        )
 
 def backoff_delay(attempt: int) -> float:
     # увеличиваем задержку между попытками
@@ -77,7 +96,7 @@ async def process_event(
                     )
 
                 # выполняем проверку объявления
-                is_violation = moderation_service.has_violation(ad)
+                is_violation = await moderation_service.predict_with_delay(ad)
 
                 # сохраняем результат модерации
                 updated = await connection.fetchval(
@@ -99,7 +118,10 @@ async def process_event(
                     raise PermanentModerationError(
                         "Задача не найдена или не соответствует объявлению"
                     )
-
+        
+        # удаляем кэш после сохранения результата в БД
+        await invalidate_cache(task_id)
+        
         logger.info("Задача %s выполнена", task_id)
 
     except (
@@ -198,6 +220,9 @@ async def mark_task_failed(
             str(error),
             task_id,
         )
+
+    # удаляем кэш после изменения статуса задачи
+    await invalidate_cache(task_id)
         
 async def handle_message(
     message: ConsumerRecord,

@@ -27,6 +27,7 @@ def result(db):
     return task
 
 
+@pytest.mark.integration
 def test_duplicate(db, message, producer, monkeypatch):
     predict = Mock(wraps=moderation_service.has_violation)
     monkeypatch.setattr(moderation_service, "has_violation", predict)
@@ -40,6 +41,7 @@ def test_duplicate(db, message, producer, monkeypatch):
     producer.send_and_wait.assert_not_awaited()
 
 
+@pytest.mark.integration
 def test_retry_success(db, message, producer, sleep, monkeypatch):
     original = worker.process_event
     calls = 0
@@ -64,6 +66,7 @@ def test_retry_success(db, message, producer, sleep, monkeypatch):
     (worker.PermanentModerationError, 1),
     (worker.TemporaryModerationError, 3),
 ])
+@pytest.mark.integration
 def test_dlq(db, message, producer, sleep, monkeypatch, error_type, attempts):
     process = AsyncMock(side_effect=error_type("test failure"))
     monkeypatch.setattr(worker, "process_event", process)
@@ -98,6 +101,7 @@ def test_backoff(attempt, base):
 
 
 @pytest.mark.parametrize("failed", [False, True])
+@pytest.mark.integration
 def test_commit_after_processing(db, message, producer, monkeypatch, failed):
     if failed:
         process = AsyncMock(side_effect=worker.PermanentModerationError("bad item"))

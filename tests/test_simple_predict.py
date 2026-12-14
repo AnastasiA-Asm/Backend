@@ -63,6 +63,7 @@ def ads():
     finally:
         asyncio.run(cleanup(data[0]))
 
+@pytest.mark.integration
 def test_create_user_and_item(ads):
     user_id, violation_id, _, _ = ads
 
@@ -79,6 +80,7 @@ def test_create_user_and_item(ads):
     assert ad.name == "Test item"
     assert ad.images_qty == 0
 
+@pytest.mark.integration
 def test_simple_predict_with_violation(client, ads):
     _, violation_id, _, _ = ads
 
@@ -87,6 +89,7 @@ def test_simple_predict_with_violation(client, ads):
     assert response.status_code == 200
     assert response.json() is True
 
+@pytest.mark.integration
 def test_simple_predict_without_violation(client, ads):
     _, _, valid_id, _ = ads
 
@@ -95,6 +98,7 @@ def test_simple_predict_without_violation(client, ads):
     assert response.status_code == 200
     assert response.json() is False
 
+@pytest.mark.integration
 def test_simple_predict_missing_item(client, ads):
     _, _, _, missing_id = ads
 
@@ -111,6 +115,7 @@ def test_simple_predict_invalid_id(client, item_id):
 
     assert response.status_code == 400
     
+@pytest.mark.integration
 def test_create_item_with_missing_user():
     async def create_ad():
         async with connect_db() as connection:

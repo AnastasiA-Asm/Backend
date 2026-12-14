@@ -10,6 +10,9 @@ import task_repository
 from database import connect_db
 
 
+pytestmark = pytest.mark.integration
+
+
 def test_task_and_outbox(db, task_id, item_id):
     task, = db("SELECT * FROM moderation_results")
     assert (task["id"], task["item_id"], task["status"]) == (task_id, item_id, "pending")

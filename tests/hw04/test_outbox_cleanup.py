@@ -1,8 +1,12 @@
+import pytest
 import asyncio
 from uuid import uuid4
 
 from database import connect_db
 from jobs.outbox_cleanup import cleanup, LOCK_ID
+
+pytestmark = pytest.mark.integration
+
 
 def test_cleanup_outbox(db):
     old_id = uuid4()

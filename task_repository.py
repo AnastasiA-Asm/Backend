@@ -1,7 +1,17 @@
+import logging
 import json
 from uuid import uuid4
 
 import asyncpg
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
+
+from database import connect_db
+from redis_storage import get_cached_result, set_cached_result
+
+
+logger = logging.getLogger(__name__)
+
 
 async def create_moderation_task(
     connection: asyncpg.Connection,
@@ -10,7 +20,7 @@ async def create_moderation_task(
     async with connection.transaction():
         # проверяем существование объявления
         item = await connection.fetchval(
-            "SELECT id FROM items WHERE id = $1 FOR KEY SHARE",
+            "SELECT id FROM items WHERE id = $1 AND is_closed = FALSE FOR SHARE",
             item_id,
         )
 
@@ -50,19 +60,40 @@ async def create_moderation_task(
 
         return task["id"]
     
+
 async def get_moderation_result(
-    connection: asyncpg.Connection,
+    client: Redis,
     task_id: int,
-) -> asyncpg.Record | None:
-    return await connection.fetchrow(
-        """
-        SELECT
-            id AS task_id,
-            status,
-            is_violation,
-            error_message
-        FROM moderation_results
-        WHERE id = $1
-        """,
-        task_id,
-    )
+) -> dict | None:
+    try:
+        cached_result = await get_cached_result(client, task_id)
+        if cached_result is not None:
+            return cached_result
+    except (RedisError, json.JSONDecodeError):
+        logger.warning("Не удалось прочитать результат из Redis", exc_info=True)
+
+    async with connect_db() as connection:
+        async with connection.transaction():
+            # Удерживаем блокировку до записи в кэш, чтобы /close
+            # не удалил результат между чтением из БД и записью в Redis.
+            row = await connection.fetchrow(
+                """
+                SELECT id AS task_id, status, is_violation, error_message
+                FROM moderation_results
+                WHERE id = $1
+                FOR SHARE
+                """,
+                task_id,
+            )
+
+            if row is None:
+                return None
+
+            result = dict(row)
+            if result["status"] in ("completed", "failed"):
+                try:
+                    await set_cached_result(client, task_id, result)
+                except RedisError:
+                    logger.warning("Не удалось сохранить результат в Redis", exc_info=True)
+
+            return result

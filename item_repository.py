@@ -1,5 +1,7 @@
 import asyncpg
+from redis.asyncio import Redis
 
+from redis_storage import get_cache_key
 from schemas import PredictRequest
 
 async def get_prediction_data(
@@ -19,6 +21,7 @@ async def get_prediction_data(
         FROM items
         JOIN users ON users.id = items.user_id
         WHERE items.id = $1
+            AND items.is_closed = FALSE
         """,
         item_id,
     )
@@ -49,3 +52,43 @@ async def create_item(
         category,
         images_qty,
     )
+    
+async def close_item(
+    connection: asyncpg.Connection,
+    client: Redis,
+    item_id: int,
+) -> bool:
+    async with connection.transaction():
+        # закрываем объявление
+        closed_item = await connection.fetchval(
+            """
+            UPDATE items
+            SET is_closed = TRUE
+            WHERE id = $1
+            RETURNING id
+            """,
+            item_id,
+        )
+
+        if closed_item is None:
+            return False
+
+        # удаляем результаты и получаем ID задач
+        tasks = await connection.fetch(
+            """
+            DELETE FROM moderation_results
+            WHERE item_id = $1
+            RETURNING id
+            """,
+            item_id,
+        )
+
+        # удаляем связанные результаты из кэша
+        if tasks:
+            keys = [
+                get_cache_key(task["id"])
+                for task in tasks
+            ]
+            await client.delete(*keys)
+
+    return True
