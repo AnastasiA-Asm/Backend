@@ -1,3 +1,6 @@
+import logging
+import bulkhead
+from tracing import configure_logs, trace
 import asyncio
 import time
 import asyncpg
@@ -16,6 +19,9 @@ from redis_storage import create_redis_client
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if not getattr(app.state, "logs_configured", False):
+        configure_logs("api")
+    app.state.slots = bulkhead.ModelSlots(bulkhead.MODEL_MAX_CONCURRENCY, bulkhead.MODEL_QUEUE_TIMEOUT_S)
     # создаём клиент Redis при запуске приложения
     app.state.redis = create_redis_client()
     app.state.pool = await asyncpg.create_pool(database.DATABASE_URL, min_size=0, max_size=10)
@@ -49,6 +55,19 @@ async def root():
 
 @app.middleware("http")
 async def observe(request: Request, call_next):
+    with trace(request.headers.get("X-Request-ID")) as current:
+        try:
+            response = await observe_request(request, call_next)
+        except Exception:
+            logging.getLogger(__name__).exception("Ошибка обработки запроса")
+            response = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
+        response.headers["X-Request-ID"] = current
+        route = getattr(request.scope.get("route"), "path", "unmatched")
+        logging.getLogger(__name__).info("%s %s %s", request.method, route, response.status_code)
+        return response
+
+
+async def observe_request(request, call_next):
     token = database.pool.set(getattr(request.app.state, "pool", None))
     track = request.url.path not in {"/metrics", "/health/live", "/health/ready"}
     start = time.perf_counter()
@@ -97,3 +116,11 @@ async def ready(request: Request):
     except Exception:
         return {"status": "degraded", "dependency": "redis"}
     return {"status": "ok"}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    configure_logs("api")
+    app.state.logs_configured = True
+    uvicorn.run(app, host="0.0.0.0", port=8000, log_config=None, access_log=False)

@@ -1,3 +1,4 @@
+from tracing import trace_id
 import json
 import logging
 from datetime import datetime, timezone
@@ -13,6 +14,7 @@ def write_prediction(
     endpoint: str,
 ) -> None:
     record = {
+        "trace_id": trace_id.get() or "-",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "item_id": item_id,
         "is_violation": is_violation,

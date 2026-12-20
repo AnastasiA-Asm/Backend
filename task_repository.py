@@ -1,3 +1,4 @@
+from tracing import trace_id, request_id
 import metrics
 import logging
 import json
@@ -42,6 +43,7 @@ async def create_moderation_task(
 
         payload = {
             "event_id": str(event_id),
+            "trace_id": trace_id.get() or request_id(),
             "task_id": task["id"],
             "item_id": item_id,
             "created_at": task["created_at"].isoformat(),

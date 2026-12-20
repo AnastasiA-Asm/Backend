@@ -1,3 +1,4 @@
+import bulkhead
 import metrics
 from redis_storage import CACHE_TTL
 import logging
@@ -42,7 +43,16 @@ def prediction_key(ad):
     return f"prediction:{ad.item_id}:{int(ad.is_verified_seller)}:{ad.images_qty}"
 
 
-async def run_model(ad):
+async def run_model(ad, request):
+    if not hasattr(request.app.state, "slots"):
+        request.app.state.slots = bulkhead.ModelSlots(
+            bulkhead.MODEL_MAX_CONCURRENCY, bulkhead.MODEL_QUEUE_TIMEOUT_S
+        )
+    async with request.app.state.slots.slot():
+        return await call_model(ad)
+
+
+async def call_model(ad):
     try:
         return await moderation_service.predict_with_delay(ad)
     except TimeoutError as error:
@@ -57,10 +67,11 @@ async def run_model(ad):
 
 @router.post("/predict", response_model=bool)
 async def predict(
+    request: Request,
     ad: PredictRequest,
     background_tasks: BackgroundTasks,
 ) -> bool:
-    result = await run_model(ad)
+    result = await run_model(ad, request)
     # записываем результат в фоне
     background_tasks.add_task(
         write_prediction, ad.item_id, result, "/predict"
@@ -98,7 +109,7 @@ async def simple_predict(
         value = None
 
     if value is None:
-        result = await run_model(ad)
+        result = await run_model(ad, request)
         try:
             await redis.set(key, str(int(result)), ex=CACHE_TTL)
         except (RedisError, OSError):

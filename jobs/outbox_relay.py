@@ -1,3 +1,5 @@
+import json
+from tracing import configure_logs, trace, kafka_headers
 import metrics
 from prometheus_client import start_http_server
 import asyncio
@@ -30,24 +32,27 @@ async def publish_event(
         if event is None:
             return False
 
-        # отправляем сообщение в Kafka
-        await producer.send_and_wait(
-            event["topic"],
-            key=event["key"].encode("utf-8"),
-            value=event["payload"].encode("utf-8"),
-        )
+        payload = json.loads(event["payload"])
+        with trace(payload.get("trace_id") or str(event["event_id"])):
+            # отправляем сообщение в Kafka
+            await producer.send_and_wait(
+                event["topic"],
+                headers=kafka_headers(),
+                key=event["key"].encode("utf-8"),
+                value=event["payload"].encode("utf-8"),
+            )
 
-        # отмечаем событие как отправленное
-        await connection.execute(
-            """
-            UPDATE outbox
-            SET published_at = NOW()
-            WHERE event_id = $1
-            """,
-            event["event_id"],
-        )
+            # отмечаем событие как отправленное
+            await connection.execute(
+                """
+                UPDATE outbox
+                SET published_at = NOW()
+                WHERE event_id = $1
+                """,
+                event["event_id"],
+            )
 
-    logger.info("Событие %s отправлено", event["event_id"])
+            logger.info("Событие %s отправлено", event["event_id"])
     return True
 
 async def monitor_outbox():
@@ -99,7 +104,7 @@ async def relay_loop():
         await asyncio.sleep(3)
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
+    configure_logs("relay")
 
     try:
         start_http_server(8002)

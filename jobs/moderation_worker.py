@@ -1,3 +1,4 @@
+from tracing import configure_logs, trace, kafka_headers, from_message, trace_id
 import metrics
 from database import DatabaseUnavailable
 from prometheus_client import start_http_server
@@ -199,6 +200,7 @@ async def send_to_dlq(
 
     await producer.send_and_wait(
         DLQ_TOPIC,
+        headers=kafka_headers(),
         key=message.key,
         value=json.dumps(
             payload,
@@ -234,7 +236,12 @@ async def mark_task_failed(
     # удаляем кэш после изменения статуса задачи
     await invalidate_cache(task_id)
         
-async def handle_message(
+async def handle_message(message, producer):
+    with trace(trace_id.get() or from_message(message)):
+        await process_message(message, producer)
+
+
+async def process_message(
     message: ConsumerRecord,
     producer: AIOKafkaProducer,
 ) -> None:
@@ -304,23 +311,24 @@ async def consume_messages(
 
         for messages in records.values():
             for message in messages:
-                await handle_message(message, producer)
+                with trace(from_message(message)):
+                    await handle_message(message, producer)
 
-                # подтверждаем обработку сообщения
-                partition = TopicPartition(
-                    message.topic,
-                    message.partition,
-                )
+                    # подтверждаем обработку сообщения
+                    partition = TopicPartition(
+                        message.topic,
+                        message.partition,
+                    )
 
-                await consumer.commit({
-                    partition: message.offset + 1,
-                })
+                    await consumer.commit({
+                        partition: message.offset + 1,
+                    })
 
-                logger.info(
-                    "Подтвержден offset %s, partition %s",
-                    message.offset + 1,
-                    message.partition,
-                )
+                    logger.info(
+                        "Подтвержден offset %s, partition %s",
+                        message.offset + 1,
+                        message.partition,
+                    )
                 
 async def run_worker():
     stop_event = asyncio.Event()
@@ -368,6 +376,6 @@ async def run_worker():
         logger.info("Воркер остановлен")
         
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
+    configure_logs("worker")
     start_http_server(8001)
     asyncio.run(run_worker())

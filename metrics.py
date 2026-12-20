@@ -21,3 +21,6 @@ for label in ("hit", "miss", "error"):
     cache.labels(label)
 for label in ("completed", "duplicate", "failed"):
     messages.labels(label)
+
+model_in_flight = Gauge("model_in_flight", "Concurrent synchronous model calls")
+model_rejected = Counter("model_rejected_total", "Requests rejected before model execution")
