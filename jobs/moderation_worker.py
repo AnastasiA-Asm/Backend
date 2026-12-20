@@ -1,3 +1,6 @@
+import metrics
+from database import DatabaseUnavailable
+from prometheus_client import start_http_server
 import asyncio
 import base64
 import json
@@ -65,6 +68,19 @@ async def process_event(
 ) -> None:
     try:
         async with connect_db() as connection:
+            if await connection.fetchval(
+                "SELECT 1 FROM processed_events WHERE event_id=$1", event_id
+            ):
+                metrics.messages.labels("duplicate").inc()
+                return
+            ad = await get_prediction_data(connection, item_id)
+        if ad is None:
+            raise PermanentModerationError("Объявление не найдено")
+
+        is_violation = await moderation_service.predict_with_delay(ad)
+
+        # Повторно проверяем event_id внутри транзакции на случай гонки.
+        async with connect_db() as connection:
             async with connection.transaction():
                 # проверяем, обрабатывалось ли событие
                 inserted = await connection.fetchval(
@@ -78,25 +94,12 @@ async def process_event(
                 )
 
                 if inserted is None:
+                    metrics.messages.labels("duplicate").inc()
                     logger.info(
                         "Событие %s уже обработано",
                         event_id,
                     )
                     return
-
-                # получаем данные объявления
-                ad = await get_prediction_data(
-                    connection,
-                    item_id,
-                )
-
-                if ad is None:
-                    raise PermanentModerationError(
-                        "Объявление не найдено"
-                    )
-
-                # выполняем проверку объявления
-                is_violation = await moderation_service.predict_with_delay(ad)
 
                 # сохраняем результат модерации
                 updated = await connection.fetchval(
@@ -107,7 +110,7 @@ async def process_event(
                         error_message = NULL,
                         processed_at = NOW()
                     WHERE id = $2 AND item_id = $3
-                    RETURNING id
+                    RETURNING EXTRACT(EPOCH FROM clock_timestamp() - created_at)
                     """,
                     is_violation,
                     task_id,
@@ -119,12 +122,16 @@ async def process_event(
                         "Задача не найдена или не соответствует объявлению"
                     )
         
+        metrics.e2e.observe(max(0, float(updated)))
+        metrics.messages.labels("completed").inc()
         # удаляем кэш после сохранения результата в БД
         await invalidate_cache(task_id)
         
         logger.info("Задача %s выполнена", task_id)
 
     except (
+        DatabaseUnavailable,
+        moderation_service.ModelError,
         asyncpg.PostgresConnectionError,
         asyncpg.CannotConnectNowError,
         asyncpg.TooManyConnectionsError,
@@ -158,6 +165,7 @@ async def handle_with_retry(
             if attempt == MAX_ATTEMPTS - 1:
                 return error, attempt + 1
 
+            metrics.retries.inc()
             delay = backoff_delay(attempt)
             await asyncio.sleep(delay)
             
@@ -198,6 +206,8 @@ async def send_to_dlq(
         ).encode("utf-8"),
     )
 
+    metrics.dlq.inc()
+    metrics.messages.labels("failed").inc()
     logger.warning(
         "Сообщение отправлено в DLQ: %s",
         error,
@@ -359,4 +369,5 @@ async def run_worker():
         
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
+    start_http_server(8001)
     asyncio.run(run_worker())

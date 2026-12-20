@@ -1,3 +1,5 @@
+import metrics
+from prometheus_client import start_http_server
 import asyncio
 import logging
 
@@ -48,7 +50,27 @@ async def publish_event(
     logger.info("Событие %s отправлено", event["event_id"])
     return True
 
+async def monitor_outbox():
+    while True:
+        try:
+            async with connect_db() as connection:
+                row = await connection.fetchrow("""
+                    SELECT count(*) AS n,
+                           COALESCE(EXTRACT(EPOCH FROM now() - min(created_at)), 0) AS age
+                    FROM outbox WHERE published_at IS NULL
+                """)
+            metrics.pending.set(row["n"])
+            metrics.oldest.set(float(row["age"]))
+        except Exception:
+            logger.exception("Ошибка чтения outbox")
+        await asyncio.sleep(2)
+
+
 async def run_relay():
+    await asyncio.gather(monitor_outbox(), relay_loop())
+
+
+async def relay_loop():
     while True:
         producer = AIOKafkaProducer(
             bootstrap_servers="localhost:9092",
@@ -58,15 +80,15 @@ async def run_relay():
             await producer.start()
             logger.info("Relay запущен")
 
-            async with connect_db() as connection:
-                while True:
+            while True:
+                async with connect_db() as connection:
                     published = await publish_event(
                         connection,
                         producer,
                     )
 
-                    if not published:
-                        await asyncio.sleep(1)
+                if not published:
+                    await asyncio.sleep(1)
 
         except Exception as error:
             logger.exception("Ошибка Relay: %s", error)
@@ -80,6 +102,7 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
 
     try:
+        start_http_server(8002)
         asyncio.run(run_relay())
     except KeyboardInterrupt:
         logger.info("Relay остановлен")

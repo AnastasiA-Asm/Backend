@@ -76,3 +76,14 @@ def test_model_delay(seconds, model_sleep, monkeypatch):
     assert asyncio.run(moderation_service.predict_with_delay(ad)) is True
     uniform.assert_called_once_with(0.1, 6.0)
     model_sleep.assert_awaited_once_with(seconds)
+
+
+@pytest.mark.parametrize("bad", [[], {}, {"task_id": 17}, dict(result(), task_id=18), result("pending", None)])
+def test_bad_cache_payload(mocks, bad):
+    from prometheus_client import REGISTRY
+    labels = {"result": "error"}
+    before = REGISTRY.get_sample_value("cache_requests_total", labels)
+    mocks.read.return_value = bad
+    mocks.fetch.return_value = result()
+    assert asyncio.run(repo.get_moderation_result(Mock(), 17)) == result()
+    assert REGISTRY.get_sample_value("cache_requests_total", labels) - before == 1

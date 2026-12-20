@@ -27,4 +27,7 @@ def cache_prefix(monkeypatch):
 
     monkeypatch.setattr(redis_storage, "get_cache_key", test_key)
     monkeypatch.setattr(item_repository, "get_cache_key", test_key)
+    import moderation_router
+    original_prediction_key = moderation_router.prediction_key
+    monkeypatch.setattr(moderation_router, "prediction_key", lambda ad: prefix + original_prediction_key(ad))
     return prefix

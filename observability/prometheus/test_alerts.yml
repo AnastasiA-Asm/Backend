@@ -1,0 +1,31 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 5s
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="api",path="/simple_predict",status="200"}'
+        values: '0+80x70'
+      - series: 'http_requests_total{job="api",path="/simple_predict",status="500"}'
+        values: '0+20x60 1200+0x9'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: SimplePredictErrorBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Доля 5xx на /simple_predict выше 7,2% на обоих окнах"
+      - eval_time: 67m
+        alertname: SimplePredictErrorBudgetBurn
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="api",path="/simple_predict",status="200"}'
+        values: '0+100x65'
+      - series: 'http_requests_total{job="api",path="/simple_predict",status="503"}'
+        values: '0+0x59 20+20x5'
+    alert_rule_test:
+      - eval_time: 64m
+        alertname: SimplePredictErrorBudgetBurn
+        exp_alerts: []

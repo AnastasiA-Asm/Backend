@@ -1,3 +1,5 @@
+from redis.asyncio.retry import Retry
+from redis.backoff import NoBackoff
 import json
 import os
 
@@ -14,8 +16,9 @@ def create_redis_client() -> Redis:
     return Redis.from_url(
         REDIS_URL,
         decode_responses=True,
-        socket_connect_timeout=2,
-        socket_timeout=2,
+        retry=Retry(NoBackoff(), 0),
+        socket_connect_timeout=.15,
+        socket_timeout=.15,
     )
 
 def get_cache_key(task_id: int) -> str:

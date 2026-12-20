@@ -3,6 +3,6 @@ pytest
 pydantic>=2,<3
 asyncpg
 psycopg2-binary
-yandex-pgmigrate
 aiokafka
-redis
+redis>=5
+prometheus-client>=0.20

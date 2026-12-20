@@ -1,3 +1,5 @@
+import metrics
+from redis_storage import CACHE_TTL
 import logging
 
 from typing import Annotated
@@ -36,13 +38,15 @@ from task_repository import (
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-@router.post("/predict", response_model=bool)
-async def predict(
-    ad: PredictRequest,
-    background_tasks: BackgroundTasks,
-) -> bool:
+def prediction_key(ad):
+    return f"prediction:{ad.item_id}:{int(ad.is_verified_seller)}:{ad.images_qty}"
+
+
+async def run_model(ad):
     try:
-        result = await moderation_service.predict_with_delay(ad)
+        return await moderation_service.predict_with_delay(ad)
+    except TimeoutError as error:
+        raise HTTPException(503, "Модель не успела ответить. Используйте /async_predict") from error
     except Exception as error:
         logger.exception("Moderation prediction failed")
         raise HTTPException(
@@ -50,6 +54,13 @@ async def predict(
             detail="Не удалось проверить объявление",
         ) from error
 
+
+@router.post("/predict", response_model=bool)
+async def predict(
+    ad: PredictRequest,
+    background_tasks: BackgroundTasks,
+) -> bool:
+    result = await run_model(ad)
     # записываем результат в фоне
     background_tasks.add_task(
         write_prediction, ad.item_id, result, "/predict"
@@ -59,6 +70,7 @@ async def predict(
         
 @router.get("/simple_predict", response_model=bool)
 async def simple_predict(
+    request: Request,
     item_id: Annotated[int, Query(ge=1, le=2_147_483_647)],
     background_tasks: BackgroundTasks,
 ) -> bool:
@@ -71,7 +83,29 @@ async def simple_predict(
             detail="Объявление не найдено",
         )
 
-    result = await moderation_service.predict_with_delay(ad)
+    # Сначала проверяем, что объявление открыто. Ключ зависит от признаков модели.
+    key = prediction_key(ad)
+    redis = request.app.state.redis
+    value = None
+    try:
+        value = await redis.get(key)
+        if value not in (None, "0", "1"):
+            raise ValueError("Некорректное значение в кэше")
+        metrics.cache.labels("miss" if value is None else "hit").inc()
+    except (RedisError, OSError, ValueError):
+        metrics.cache.labels("error").inc()
+        logger.warning("Ошибка чтения Redis", exc_info=True)
+        value = None
+
+    if value is None:
+        result = await run_model(ad)
+        try:
+            await redis.set(key, str(int(result)), ex=CACHE_TTL)
+        except (RedisError, OSError):
+            metrics.cache.labels("error").inc()
+            logger.warning("Ошибка записи Redis", exc_info=True)
+    else:
+        result = value == "1"
 
     # записываем результат в фоне
     background_tasks.add_task(

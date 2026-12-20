@@ -1,3 +1,4 @@
+import metrics
 import logging
 import json
 from uuid import uuid4
@@ -68,8 +69,15 @@ async def get_moderation_result(
     try:
         cached_result = await get_cached_result(client, task_id)
         if cached_result is not None:
+            from schemas import ModerationResultResponse
+            cached = ModerationResultResponse.model_validate(cached_result)
+            if cached.task_id != task_id or cached.status not in ("completed", "failed"):
+                raise ValueError("Некорректный результат в Redis")
+        metrics.cache.labels("miss" if cached_result is None else "hit").inc()
+        if cached_result is not None:
             return cached_result
-    except (RedisError, json.JSONDecodeError):
+    except (RedisError, OSError, ValueError):
+        metrics.cache.labels("error").inc()
         logger.warning("Не удалось прочитать результат из Redis", exc_info=True)
 
     async with connect_db() as connection:
@@ -93,7 +101,8 @@ async def get_moderation_result(
             if result["status"] in ("completed", "failed"):
                 try:
                     await set_cached_result(client, task_id, result)
-                except RedisError:
+                except (RedisError, OSError):
+                    metrics.cache.labels("error").inc()
                     logger.warning("Не удалось сохранить результат в Redis", exc_info=True)
 
             return result
