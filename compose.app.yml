@@ -1,0 +1,51 @@
+x-app: &app
+  build: .
+  environment:
+    DATABASE_URL: postgresql://postgres:postgres@postgres:5432/hw
+    KAFKA_SERVER: redpanda:29092
+    REDIS_URL: redis://redis:6379/0
+    MODEL_DELAY_MIN_S: ${MODEL_DELAY_MIN_S:-0.1}
+    MODEL_DELAY_MAX_S: ${MODEL_DELAY_MAX_S:-0.3}
+    MODEL_FAILURE_RATE: ${MODEL_FAILURE_RATE:-0}
+    MODEL_TIMEOUT_S: ${MODEL_TIMEOUT_S:-3}
+    MODEL_MAX_CONCURRENCY: ${MODEL_MAX_CONCURRENCY:-32}
+    MODEL_QUEUE_TIMEOUT_S: ${MODEL_QUEUE_TIMEOUT_S:-0.05}
+  volumes:
+    - ./load:/app/load
+    - ./logs:/app/logs
+  depends_on:
+    prepare:
+      condition: service_completed_successfully
+services:
+  prepare:
+    <<: *app
+    command: ["python", "-m", "scripts.prepare"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      redpanda: {condition: service_healthy}
+  api:
+    <<: *app
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health/ready',timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  worker:
+    <<: *app
+    command: ["python", "-m", "workers.moderation_worker"]
+    ports: ["127.0.0.1:8001:8001"]
+    restart: on-failure
+    stop_grace_period: 30s
+  relay:
+    <<: *app
+    command: ["python", "-m", "workers.outbox_relay"]
+    ports: ["127.0.0.1:8002:8002"]
+    restart: on-failure
+    stop_grace_period: 30s
+  prometheus:
+    command: ["--config.file=/etc/prometheus/containers.yml", "--storage.tsdb.retention.time=35d"]
+  k6:
+    environment:
+      BASE_URL: http://api:8000

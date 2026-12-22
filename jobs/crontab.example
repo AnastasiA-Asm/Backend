@@ -1,0 +1,4 @@
+# Check moderation tasks every 5 minutes
+*/5 * * * * cd /opt/backend && /opt/backend/.venv/bin/python -m jobs.moderation_monitor >> /opt/backend/logs/cron.log 2>&1
+# Clean up old events every day at 03:00
+0 3 * * * cd /opt/backend && /opt/backend/.venv/bin/python -m jobs.outbox_cleanup >> /opt/backend/logs/cleanup.log 2>&1

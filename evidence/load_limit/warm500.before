@@ -1,0 +1,5 @@
+process_cpu_seconds_total 19.88
+cache_requests_total{result="hit"} 9983.0
+cache_requests_total{result="miss"} 1020.0
+cache_requests_total{result="error"} 0.0
+model_rejected_total 0.0

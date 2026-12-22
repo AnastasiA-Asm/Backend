@@ -1,0 +1,4 @@
+{"time": "2026-12-22T18:34:28.840788+00:00", "process": "api", "trace_id": "b4c89df506694d32923b8547eca70b74", "level": "INFO", "message": "POST /async_predict 200"}
+{"time": "2026-12-22T18:34:29.785455+00:00", "process": "relay", "trace_id": "b4c89df506694d32923b8547eca70b74", "level": "INFO", "message": "Событие a8125e09-745d-4014-80f3-0449d9e04a23 отправлено"}
+{"time": "2026-12-22T18:34:30.083003+00:00", "process": "worker", "trace_id": "b4c89df506694d32923b8547eca70b74", "level": "INFO", "message": "Задача 7 выполнена"}
+{"time": "2026-12-22T18:34:30.090700+00:00", "process": "worker", "trace_id": "b4c89df506694d32923b8547eca70b74", "level": "INFO", "message": "Подтвержден offset 2, partition 1"}
